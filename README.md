@@ -1,6 +1,6 @@
 # Bilibili Lottery Local Extension
 
-本项目基于 `bilibili_dynamic_lottery` 的 Vue 前端，移除了 PHP 后端，改造成一个完全在本地运行的浏览器插件。插件直接调用哔哩哔哩公开接口（评论、转发、点赞等），所有请求都通过用户自己的登录态发出，不经过第三方服务器。
+本项目基于 `bilibili_dynamic_lottery` 的 Vue 前端，移除了 PHP 后端，改造成一个完全在本地运行的浏览器插件。插件直接调用 B 站的网页接口和 App 评论接口。网页请求使用浏览器登录态，App 评论补抓使用访客请求。
 
 - 国内下载链接：https://www.modelscope.cn/models/sakmist/Bilibili-Lottery-Local-Extension/resolve/master/Bilibili-Lottery-Local-Extension.zip
 - Edge 插件商店下载：https://microsoftedge.microsoft.com/addons/detail/bilibili-lottery-local/emklklgjhjjippfejbefinlckfjccicc
@@ -45,7 +45,7 @@
 
 ## 注意事项
 
-- 插件直接访问 `https://*.bilibili.com` 与 `https://passport.bilibili.com`，请确保扩展的 Host 权限已启用。  
+- 插件使用 `https://*.bilibili.com` 访问 B 站网页接口，使用 `https://grpc.biliapi.net` 补抓折叠评论。请启用对应的扩展站点权限。
 - 自动更新功能会访问 `https://www.modelscope.cn` 获取版本号与最新安装包，请在浏览器中放行该域名。  
 - 想要调用粉丝关系与评论等接口，必须保持浏览器处于登录状态。插件不会保存、转发或托管任何 Cookie。  
 - B 站对接口有频率限制，请避免在短时间内反复抓取大量数据，以免触发风控。  

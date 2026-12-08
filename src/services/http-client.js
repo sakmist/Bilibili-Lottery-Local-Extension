@@ -72,13 +72,14 @@ export async function incrementThrottleCounter(step = 1) {
  * @param {Object} [options.params]
  * @param {AbortSignal} [options.signal]
  * @param {boolean} [options.raw]
+ * @param {RequestCredentials} [options.credentials]
  * @returns {Promise<any>}
  */
-export async function fetchJson(url, { method = 'GET', params = {}, signal, raw = false } = {}) {
+export async function fetchJson(url, { method = 'GET', params = {}, signal, raw = false, credentials = 'include' } = {}) {
   let requestUrl = url;
   const fetchOptions = {
     method,
-    credentials: 'include',
+    credentials,
     signal
   };
 

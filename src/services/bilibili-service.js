@@ -1,5 +1,6 @@
 import { fetchJson, incrementThrottleCounter } from './http-client';
 import { withWbiSignature } from './wbi';
+import { fetchAppCommentPage } from './bilibili-app-comments';
 import { sleep } from '@/utils/utils';
 
 const API = {
@@ -42,6 +43,22 @@ function formatTimestamp(ctime = 0) {
   return date.toISOString().replace('T', ' ').substring(0, 19);
 }
 
+function commentId(comment) {
+  return String(comment?.rpid_str ?? comment?.rpid ?? '');
+}
+
+function appendCommentNode(comment, duplicateMap, seen, result) {
+  const id = commentId(comment);
+  if (id && id !== '0' && !seen.has(id)) {
+    seen.add(id);
+    result.push(normalizeCommentNode(comment, duplicateMap));
+  }
+  const replies = Array.isArray(comment?.replies) ? comment.replies : [];
+  for (const reply of replies) {
+    appendCommentNode(reply, duplicateMap, seen, result);
+  }
+}
+
 function normalizeCommentNode(comment, duplicateMap) {
   const member = comment?.member || {};
   const base = {
@@ -57,7 +74,7 @@ function normalizeCommentNode(comment, duplicateMap) {
     date: formatTimestamp(comment?.ctime ?? 0),
     array_replies: [],
     action: '',
-    reply_id: comment?.rpid ?? 0,
+    reply_id: comment?.rpid_str ?? comment?.rpid ?? 0,
     original_comment_id: 0,
     duplicate_comment_count: 0
   };
@@ -74,13 +91,7 @@ function normalizeCommentNode(comment, duplicateMap) {
     }
   }
 
-  const flattened = [base];
-  const replies = Array.isArray(comment?.replies) ? comment.replies : [];
-  for (const reply of replies) {
-    flattened.push(...normalizeCommentNode(reply, duplicateMap));
-  }
-
-  return flattened;
+  return base;
 }
 
 function normalizeReactionNode(item) {
@@ -188,8 +199,14 @@ async function fetchDynamicDetail(id) {
       };
     }
   } catch (error) {
-    // ignore and fallback
-    console.warn('动态详情接口失败，尝试使用旧版接口', error.message);
+    console.warn('动态详情接口失败，尝试读取动态页面', error.message);
+  }
+
+  try {
+    const detail = await fetchOpusPageDetail(id);
+    if (detail) return detail;
+  } catch (error) {
+    console.warn('动态页面详情读取失败，尝试使用旧版接口', error.message);
   }
 
   const { data } = await fetchJson(API.DYNAMIC_DETAIL_OLD, { params: { dynamic_id: id } });
@@ -223,6 +240,38 @@ async function fetchDynamicDetail(id) {
   };
 }
 
+async function fetchOpusPageDetail(id) {
+  const html = await fetchJson(`https://www.bilibili.com/opus/${id}`, { raw: true });
+  const initialState = html.match(/(?:window\s*\.\s*)?__INITIAL_STATE__\s*=\s*(\{.*?\})(?=\s*;?\s*<\/script>|\s*;\s*\(function)/s);
+  if (!initialState) return null;
+
+  const state = JSON.parse(initialState[1]);
+  const detail = state.opus?.detail ?? state.detail;
+  const { basic } = detail ?? {};
+  if (detail?.id_str !== id || !basic?.comment_id_str || !basic.comment_type) return null;
+
+  const modules = detail.modules ?? [];
+  const author = modules.find((module) => module.module_type === 'MODULE_TYPE_AUTHOR')?.module_author;
+  const stats = modules.find((module) => module.module_type === 'MODULE_TYPE_STAT')?.module_stat;
+  const title = modules.find((module) => module.module_type === 'MODULE_TYPE_TITLE')?.module_title?.text;
+  const content = modules.find((module) => module.module_type === 'MODULE_TYPE_CONTENT')?.module_content;
+  const description = content?.paragraphs?.map((paragraph) => (
+    paragraph.text?.nodes?.map((node) => node.word?.words ?? '').join('') ?? ''
+  )).filter(Boolean).join('\n');
+  return {
+    author_id: author?.mid ?? 0,
+    author_name: author?.name ?? '',
+    author_avatar: author?.face ?? '',
+    description: title || description || '',
+    comment_count: stats?.comment?.count ?? 0,
+    forward_count: stats?.forward?.count ?? 0,
+    like_count: stats?.like?.count ?? 0,
+    comment_area_id: basic.comment_id_str,
+    comment_type: basic.comment_type,
+    source_type: 'dynamic'
+  };
+}
+
 function mapOldDynamicTypeToCommentType(type) {
   switch (type) {
     case 1:
@@ -239,7 +288,7 @@ function mapOldDynamicTypeToCommentType(type) {
   }
 }
 
-export async function fetchCommentUsers({ id, detail, onProgress, signal, resumeState } = {}) {
+export async function fetchCommentUsers({ id, detail, onProgress, onWarning, signal, resumeState } = {}) {
   const detailInfo = detail || await fetchDetail(id);
   if (!detailInfo.comment_area_id || !detailInfo.comment_type) {
     throw new Error('评论区参数缺失');
@@ -247,15 +296,19 @@ export async function fetchCommentUsers({ id, detail, onProgress, signal, resume
 
   const result = [];
   const duplicateMap = resumeState?.duplicateDigest ? deserializeDuplicateMap(resumeState.duplicateDigest) : new Map();
+  const seen = new Set(resumeState?.seen);
   let paginationStr = resumeState?.paginationStr;
   let hasNext = resumeState?.hasNext ?? true;
-  let processedCount = resumeState?.processedCount ?? 0;
+  const processedCount = resumeState?.processedCount ?? 0;
+  const appRequests = resumeState?.appRequests?.slice() ?? [{ kind: 'main' }];
+  const detailedRoots = new Set(resumeState?.detailedRoots);
+  const requestedFolds = new Set(resumeState?.requestedFolds);
+  const commentArea = { type: detailInfo.comment_type, oid: detailInfo.comment_area_id };
 
   try {
     while (hasNext) {
       const baseParams = {
-        type: detailInfo.comment_type,
-        oid: detailInfo.comment_area_id,
+        ...commentArea,
         mode: 2,
         ps: 30,
         ...(paginationStr ? { pagination_str: paginationStr } : {})
@@ -264,8 +317,9 @@ export async function fetchCommentUsers({ id, detail, onProgress, signal, resume
       const response = await fetchWithRetry(API.COMMENT_LIST, () => withWbiSignature(baseParams), { signal });
       const data = response?.data || {};
       const replies = Array.isArray(data.replies) ? data.replies : [];
-      for (const reply of replies) {
-        result.push(...normalizeCommentNode(reply, duplicateMap));
+      const pinned = Array.isArray(data.top_replies) ? data.top_replies : [];
+      for (const reply of [...replies, ...pinned]) {
+        appendCommentNode(reply, duplicateMap, seen, result);
       }
 
       if (replies.length > 0) {
@@ -286,6 +340,58 @@ export async function fetchCommentUsers({ id, detail, onProgress, signal, resume
         hasNext = false;
       }
     }
+
+    // Supplement the logged-in web list with the App's fold cards and reply pages.
+    while (appRequests.length) {
+      const current = appRequests[0];
+      onProgress?.(processedCount + result.length, detailInfo.comment_count || 0, 'folds');
+      await sleep(REQUEST_DELAY);
+
+      let page;
+      try {
+        page = await fetchAppCommentPage({ ...commentArea, ...current, signal });
+      } catch (error) {
+        if (signal?.aborted || error?.status === 412) throw error;
+        // Live threads may disappear between listing the root and loading its replies.
+        if (current.kind === 'detail' && (error?.grpcStatus === '5' || error?.status === 404)) {
+          appRequests.shift();
+          continue;
+        }
+        const reason = error?.grpcStatus === '9' ? 'B 站 App 拒绝了评论补抓请求' : 'App 评论补抓失败';
+        onWarning?.(`${reason}。已保留读取到的评论，名单可能缺少折叠评论或楼中楼回复。`);
+        break;
+      }
+
+      appRequests.shift();
+      for (const reply of page.replies) {
+        appendCommentNode(reply, duplicateMap, seen, result);
+      }
+      const nextRequests = [];
+      for (const pagination of page.folds) {
+        const key = pagination.join(',');
+        if (!requestedFolds.has(key)) {
+          requestedFolds.add(key);
+          nextRequests.push({ kind: 'fold', pagination });
+        }
+      }
+      if (current.kind !== 'detail') {
+        for (const reply of page.replies) {
+          const root = commentId(reply);
+          const isRoot = !reply.root_str || reply.root_str === '0';
+          const needsDetails = reply.folder.has_folded || reply.rcount > reply.replies.length;
+          if (root && isRoot && needsDetails && !detailedRoots.has(root)) {
+            detailedRoots.add(root);
+            appRequests.push({ kind: 'detail', root });
+          }
+        }
+      }
+      if (page.nextOffset && page.nextOffset === current.offset) {
+        onWarning?.('B 站重复返回相同的 App 评论游标，列表可能缺少部分评论。');
+      } else if (page.nextOffset) {
+        nextRequests.push({ ...current, offset: page.nextOffset });
+      }
+      appRequests.unshift(...nextRequests);
+    }
   } catch (error) {
     if (error?.status === 412) {
       error.isResumable = true;
@@ -294,7 +400,11 @@ export async function fetchCommentUsers({ id, detail, onProgress, signal, resume
         paginationStr,
         hasNext,
         processedCount: processedCount + result.length,
-        duplicateDigest: serializeDuplicateMap(duplicateMap)
+        duplicateDigest: serializeDuplicateMap(duplicateMap),
+        seen: [...seen],
+        appRequests,
+        detailedRoots: [...detailedRoots],
+        requestedFolds: [...requestedFolds]
       };
     }
     throw error;

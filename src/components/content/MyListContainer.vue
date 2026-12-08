@@ -2,7 +2,7 @@
 
 
 import MyList from '@/components/content/MyList.vue'
-import { computed, onMounted, reactive, ref, inject, watch, watchEffect } from "vue"
+import { computed, inject, onBeforeUnmount, reactive, ref, watch } from "vue"
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faClock, faCrown, faFilter, faTriangleExclamation } from "@fortawesome/free-solid-svg-icons";
 import VueDatePicker from '@vuepic/vue-datepicker';
@@ -53,11 +53,13 @@ const repeat_comment_filter = ref(REPEAT_COMMENT_FILTER_OPTIONS.ONLY_FIRST_USER_
 const min_level_filter = ref('')
 const vip_filter = ref(false)
 const content_filter = ref('')
+const max_content_length_filter = ref(90000)
 const date_comment_filter_start = ref(null)
 const date_comment_filter_end = ref(null)
 const only_fans = ref(false);
 
 const list_offset = ref(0)
+const selected_user_ids = reactive(new Set())
 
 /**
  * 抽选结果控制器
@@ -69,10 +71,20 @@ const result_end_time = ref('')
 //中奖者用户列表
 const result_winner_list = reactive([])
 
+const copy_formats = [
+    { label: '名字 UID', format: user => `${user.user_name} ${user.id}`, separator: '\n' },
+    { label: '@名字 UID', format: user => `@${user.user_name} ${user.id}`, separator: '\n' },
+    { label: '@名字 …', format: user => `@${user.user_name}`, separator: ' ' },
+]
+const copy_status = ref('')
+const copy_failed = ref(false)
+let copy_status_timeout
+
 
 const filtered_list = computed(() => {
 
     const id_set = new Set(); // 用于过滤重复用户ID
+    const max_length = max_content_length_filter.value;
 
     //创建一个副本, 反转数组顺序, 过滤元素, 恢复数组顺序
     return user_list.slice().reverse().filter(user => {
@@ -109,6 +121,10 @@ const filtered_list = computed(() => {
             // 评论内容过滤 (包含关键词)
             if (result && content_filter.value !== '') {
                 result = user.content.includes(content_filter.value);
+            }
+
+            if (result && Number.isInteger(max_length) && max_length >= 0) {
+                result = [...user.content].length <= max_length;
             }
 
             // 最早评论时间过滤
@@ -152,12 +168,60 @@ const display_filtered_list = computed(() => {
 //     reset_result_status()
 // })
 
-watchEffect(() => {
+watch(filtered_list, (list) => {
+    list_offset.value = 0;
+    if (!selected_user_ids.size) return;
 
-    //通过监听器, 在过滤列表产生变化的时候重置 offset分页
-    list_offset.value = filtered_list.value ? 0 : 0;
-
+    const filtered_ids = new Set(list.map(user => user.id));
+    for (const id of selected_user_ids) {
+        if (!filtered_ids.has(id)) selected_user_ids.delete(id);
+    }
 });
+
+function selectUser(id, checked) {
+    if (checked) {
+        selected_user_ids.add(id);
+    } else {
+        selected_user_ids.delete(id);
+    }
+}
+
+function selectAllFiltered() {
+    for (const user of filtered_list.value) {
+        if (user.id != null) selected_user_ids.add(user.id);
+    }
+}
+
+function clearCopyStatus() {
+    clearTimeout(copy_status_timeout);
+    copy_status.value = '';
+}
+
+watch(result_status, clearCopyStatus);
+onBeforeUnmount(clearCopyStatus);
+
+async function copyList({ format, separator }) {
+    const copying_winners = result_status.value;
+    const remaining_ids = new Set(selected_user_ids);
+    const users = copying_winners
+        ? result_winner_list
+        : filtered_list.value.filter(user => remaining_ids.delete(user.id));
+    if (!users.length) return;
+
+    const text = users.map(format).join(separator);
+    let failed = false;
+    try {
+        await navigator.clipboard.writeText(text);
+    } catch {
+        failed = true;
+    }
+    if (result_status.value !== copying_winners) return;
+
+    clearCopyStatus();
+    copy_failed.value = failed;
+    copy_status.value = failed ? '复制失败，请重试' : `已复制 ${users.length} 条${copying_winners ? '中奖' : '选中'}记录`;
+    copy_status_timeout = setTimeout(clearCopyStatus, 2500);
+}
 
 /**
  * 随机选出胜利者
@@ -403,6 +467,14 @@ function downloadFilteredCommentData() {
                             </div>
                         </div>
                         <div class="col-12 col-lg-4">
+                            <div class="input-group">
+                                <label for="max-comment-length" class="input-group-text">最大评论字数</label>
+                                <input id="max-comment-length" v-model.number="max_content_length_filter"
+                                    class="form-control" type="number" min="0" step="1"
+                                    placeholder="不限制" :disabled="result_status" />
+                            </div>
+                        </div>
+                        <div class="col-12 col-lg-4">
                             <button class="input-group-text" :disabled="!filtered_list.length"
                                 @click="downloadFilteredCommentData">
                                 导出筛选评论
@@ -430,13 +502,37 @@ function downloadFilteredCommentData() {
 
                 </div>
 
+                <div v-if="result_status || filtered_list.length" class="col-12 col-xl-10">
+                    <div class="card p-3">
+                        <div class="d-flex align-items-center flex-wrap gap-2">
+                            <span v-if="result_status" class="fw-semibold">复制中奖名单</span>
+                            <template v-else>
+                                <span class="fw-semibold">已选中 {{ selected_user_ids.size }} 人</span>
+                                <button type="button" class="btn btn-outline-secondary btn-sm"
+                                    @click="selectAllFiltered">全选筛选结果</button>
+                                <button type="button" class="btn btn-outline-secondary btn-sm"
+                                    :disabled="!selected_user_ids.size" @click="selected_user_ids.clear()">取消全选</button>
+                                <span>复制选中用户</span>
+                            </template>
+                            <button v-for="format in copy_formats" :key="format.label" type="button"
+                                class="btn btn-outline-primary btn-sm"
+                                :disabled="!result_status && !selected_user_ids.size" @click="copyList(format)">
+                                {{ format.label }}
+                            </button>
+                        </div>
+                        <div role="status" class="small" :class="copy_failed ? 'text-danger' : 'text-success'">
+                            {{ copy_status }}
+                        </div>
+                    </div>
+                </div>
+
             </div>
 
             <hr />
 
             <!-- 参加用户列表 -->
             <MyList v-show="!result_status" :list="display_filtered_list" :result_status="result_status"
-                :offset="list_offset" />
+                :offset="list_offset" :selected-user-ids="selected_user_ids" @select-user="selectUser" />
 
             <!-- 中奖用户列表 -->
             <MyList v-show="result_status" :list="result_winner_list" :result_status="result_status" />

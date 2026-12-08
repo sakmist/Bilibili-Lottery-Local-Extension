@@ -5,7 +5,6 @@
 
 
 import { inject, ref } from 'vue';
-import { get_random_top_banner } from "@/utils/random-top-banner";
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faBilibili, faGithub } from "@fortawesome/free-brands-svg-icons";
 import { faHouse } from "@fortawesome/free-solid-svg-icons";
@@ -13,11 +12,6 @@ import { INJECTION_KEY } from "@/constants/injection-key";
 import MyLoginUser from '@/components/header/MyLoginUser.vue';
 import { setLoginUserInfo } from '@/provide/use-provice-login-options';
 
-
-//准备一个随机头图
-const banner1 = ref(get_random_top_banner(0))
-//再指定一个固定头图
-const banner2 = ref(get_random_top_banner())
 
 const title = ref('B站在线抽奖工具 | 初音社')
 
@@ -59,7 +53,7 @@ function on_click_login(event) {
 
   <div class="header border-bottom">
 
-    <div class="banner-container" :style="{ 'background-image': 'url(' + banner1 + '), url(' + banner2 + ')' }">
+    <div class="banner-container">
       <div class="row justify-content-center align-content-end h-100">
 
         <div class="col-auto">
@@ -89,7 +83,7 @@ function on_click_login(event) {
               <a href="https://mikuclub.cc/" class="nav-link"><font-awesome-icon :icon="faHouse" class="align-middle me-1" /> 首页</a>
             </li>
             <li class="nav-item">
-              <a href="https://bilibili.mikuclub.cc/" class="nav-link"><font-awesome-icon :icon="faHouse" class="align-middle me-1" /> 在线服务器版本</a>
+              <a href="https://bilibili.mikuc.top/" class="nav-link"><font-awesome-icon :icon="faHouse" class="align-middle me-1" /> 在线服务器版本</a>
             </li>
             <li class="nav-item">
               <a :href="bilibili_link" class="nav-link" target="_blank"><font-awesome-icon :icon="faBilibili"
@@ -130,6 +124,7 @@ function on_click_login(event) {
 <style scoped>
 .banner-container {
   height: 150px;
+  background-image: url('/background.webp');
   background-position: center -30px;
   background-size: 2560px auto;
 }

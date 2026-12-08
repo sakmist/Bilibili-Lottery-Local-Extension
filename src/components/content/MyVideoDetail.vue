@@ -30,6 +30,7 @@ const comment_resume_state = ref(null);
 const reaction_resume_state = ref(null);
 const comment_stage_completed = ref(false);
 const reaction_stage_completed = ref(false);
+const comment_warning = ref('');
 
 const STAGE_LABEL_MAP = {
     comment: '评论',
@@ -80,6 +81,7 @@ async function on_click_get_list(options = {}) {
         reaction_resume_state.value = null;
         comment_stage_completed.value = false;
         reaction_stage_completed.value = false;
+        comment_warning.value = '';
     }
 
     let current_stage = '';
@@ -126,6 +128,7 @@ async function run_comment_task({ isResume = false } = {}) {
                 id: video_id.value,
                 detail: video_detail,
                 onProgress: updateProgress,
+                onWarning: (message) => { comment_warning.value = message; },
                 resumeState: isResume ? comment_resume_state.value : undefined,
             });
 
@@ -195,9 +198,10 @@ function append_reaction_users(data = []) {
 
 async function run_task_with_progress(label, runner) {
     show_loading_modal(true, `${label}中...`);
-    await runner((current, total) => {
+    await runner((current, total, stage) => {
         const total_text = total ? ` / ${total}` : '';
-        show_loading_modal(true, `${label}：${current}${total_text}`);
+        const progress_label = stage === 'folds' ? '补抓折叠评论与楼中楼' : label;
+        show_loading_modal(true, `${progress_label}：${current}${total_text}`);
     });
 }
 
@@ -470,9 +474,8 @@ watch(video_id, () => {
                     <strong>评论</strong>+<strong>点赞</strong>+<strong>转发</strong> 的用户
 
                 </div>
-                <div class="my-2">
-                    <span class="badge text-bg-danger">注意</span> <strong>评论</strong> 加载只能读取到一级评论和回复评论的二级子评论,
-                    不包含回复二级子评论的三级子评论
+                <div v-if="comment_warning" class="my-2 alert alert-warning" role="alert">
+                    {{ comment_warning }}
                 </div>
                 <div class="my-2">
                     <span class="badge text-bg-danger">注意</span> <strong>点赞</strong> 和 <strong>转发</strong> 加载有数量限制,

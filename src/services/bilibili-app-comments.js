@@ -2,7 +2,7 @@ import protobuf from 'protobufjs/minimal.js';
 import { fetchJson, incrementThrottleCounter } from './http-client';
 
 const { Reader, Writer } = protobuf;
-const REPLY_SERVICE = 'https://app.bilibili.com/bilibili.main.community.reply.v1.Reply';
+const REPLY_SERVICE = 'https://grpc.biliapi.net/bilibili.main.community.reply.v1.Reply';
 const FINGERPRINT_URL = 'https://api.bilibili.com/x/frontend/finger/spi';
 const CHRONOLOGICAL = 2;
 const FOLD_CARD = '2';
@@ -120,7 +120,6 @@ function appHeaders(buvid) {
   return {
     'content-type': 'application/grpc',
     'grpc-accept-encoding': 'gzip,identity',
-    'bili-http-engine': 'cronet',
     'buvid': buvid,
     'x-bili-mid': '0',
     'x-bili-trace-id': `${trace}:${trace.slice(16)}:0:0`,
@@ -154,16 +153,22 @@ async function request(method, message, signal) {
       signal
     });
     const status = response.headers.get('grpc-status');
-    if (!response.ok || status !== '0') {
-      const reason = response.ok ? `gRPC ${status ?? '状态缺失'}` : `HTTP ${response.status}`;
+    if (!response.ok || (status !== null && status !== '0')) {
+      const reason = response.ok ? `gRPC ${status}` : `HTTP ${response.status}`;
       const error = new Error(`B 站 App 评论请求失败（${reason}）`);
       error.status = response.status;
       error.grpcStatus = status;
       throw error;
     }
 
+    // Fetch exposes the response body but not the native gRPC status in HTTP/2 trailers.
+    // A unary response must contain exactly one complete message frame.
+    const type = response.headers.get('content-type')?.split(';')[0].trim();
     const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.length < 5 || new DataView(bytes.buffer).getUint32(1) !== bytes.length - 5 || bytes[0] > 1) {
+    if ((type !== 'application/grpc' && type !== 'application/grpc+proto')
+      || bytes.length < 5
+      || new DataView(bytes.buffer).getUint32(1) !== bytes.length - 5
+      || bytes[0] > 1) {
       throw new Error('无法读取 B 站 App 评论响应');
     }
     const payload = bytes.subarray(5);

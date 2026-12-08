@@ -45,7 +45,7 @@
 
 ## 注意事项
 
-- 插件直接访问 `https://*.bilibili.com` 与 `https://passport.bilibili.com`，请确保扩展的 Host 权限已启用。  
+- 插件使用 `https://*.bilibili.com` 访问 B 站网页接口，使用 `https://grpc.biliapi.net` 补抓折叠评论。请启用对应的扩展站点权限。
 - 自动更新功能会访问 `https://www.modelscope.cn` 获取版本号与最新安装包，请在浏览器中放行该域名。  
 - 想要调用粉丝关系与评论等接口，必须保持浏览器处于登录状态。插件不会保存、转发或托管任何 Cookie。  
 - B 站对接口有频率限制，请避免在短时间内反复抓取大量数据，以免触发风控。  

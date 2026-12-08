@@ -41,7 +41,8 @@ function fields(body) {
 }
 
 function grpc(payload, { status = '0', error, gzip = false } = {}) {
-  const headers = { 'grpc-status': status };
+  const headers = { 'content-type': 'application/grpc' };
+  if (status !== null) headers['grpc-status'] = status;
   if (error) headers['grpc-message'] = error;
   const data = gzip ? gzipSync(payload) : payload;
   const body = new Uint8Array(data.length + 5);
@@ -85,13 +86,14 @@ test('passes both fold cards through, resumes the next fold page, and deduplicat
   let rateLimited = false;
 
   t.mock.method(globalThis, 'fetch', async (url, options) => {
-    const path = new URL(url).pathname;
+    const { hostname, pathname: path } = new URL(url);
     const web = webResponse(path);
     if (web) {
       assert.equal(options.credentials, path.endsWith('/spi') ? 'omit' : 'include');
       return web;
     }
     const method = path.split('/').at(-1);
+    assert.equal(hostname, 'grpc.biliapi.net');
     calls.push(method);
     const params = fields(options.body);
     assert.equal(options.credentials, 'omit');
@@ -103,7 +105,7 @@ test('passes both fold cards through, resumes the next fold page, and deduplicat
         [1, 'bytes', cursorEnd],
         [14, 'bytes', reply(pinnedId, '0', '', 3)],
         [27, 'bytes', foldCard(mainPagination)]
-      ));
+      ), { status: null });
     }
     if (method === 'DetailList') {
       assert.equal(params.get(3), pinnedId);
@@ -117,7 +119,7 @@ test('passes both fold cards through, resumes the next fold page, and deduplicat
     assert.equal(method, 'FoldList');
     const pagination = params.get(4);
     if (Buffer.from(pagination).equals(mainPagination)) {
-      return grpc(message([1, 'bytes', reply(foldedId, '0', '第一条折叠评论')]), { gzip: true });
+      return grpc(message([1, 'bytes', reply(foldedId, '0', '第一条折叠评论')]), { gzip: true, status: null });
     }
     if (Buffer.from(pagination).equals(threadPagination)) {
       return grpc(message(
@@ -173,6 +175,16 @@ test('keeps collected comments without offering resume on HTTP 200 with a gRPC r
   assert.equal(appRequests, 1);
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /拒绝了评论补抓请求/);
+});
+
+test('reports an incomplete list when the native gateway sends no frame or readable status', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => (
+    webResponse(new URL(url).pathname) ?? new Response(null, { headers: { 'content-type': 'application/grpc' } })
+  ));
+  const warnings = [];
+  const result = await fetchCommentUsers({ detail, onWarning: (warning) => warnings.push(warning) });
+  assert.deepEqual(result.map((row) => row.reply_id), [pinnedId, previewId]);
+  assert.equal(warnings.length, 1);
 });
 
 test('uses the Opus page comment area when the dynamic JSON endpoint is unavailable', async (t) => {

@@ -357,7 +357,8 @@ export async function fetchCommentUsers({ id, detail, onProgress, onWarning, sig
           appRequests.shift();
           continue;
         }
-        onWarning?.('App 评论补抓失败，列表可能缺少折叠评论或楼中楼回复。');
+        const reason = error?.grpcStatus === '9' ? 'B 站 App 拒绝了评论补抓请求' : 'App 评论补抓失败';
+        onWarning?.(`${reason}。已保留读取到的评论，名单可能缺少折叠评论或楼中楼回复。`);
         break;
       }
 

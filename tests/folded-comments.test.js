@@ -87,11 +87,14 @@ test('passes both fold cards through, resumes the next fold page, and deduplicat
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     const path = new URL(url).pathname;
     const web = webResponse(path);
-    if (web) return web;
+    if (web) {
+      assert.equal(options.credentials, path.endsWith('/spi') ? 'omit' : 'include');
+      return web;
+    }
     const method = path.split('/').at(-1);
     calls.push(method);
     const params = fields(options.body);
-    assert.equal(options.credentials, 'include');
+    assert.equal(options.credentials, 'omit');
     assert.equal(params.get(1), oid);
     assert.equal(params.get(2), '1');
 
@@ -125,7 +128,7 @@ test('passes both fold cards through, resumes the next fold page, and deduplicat
     assert.deepEqual(Buffer.from(pagination), Buffer.from(message([1, 'uint64', 20], [2, 'string', 'thread-next'])));
     if (!rateLimited) {
       rateLimited = true;
-      return grpc(new Uint8Array(), { status: '9', error: 'request%20was%20banned' });
+      return new Response(null, { status: 412 });
     }
     return grpc(message([1, 'bytes', reply(secondFoldedId, pinnedId, '第二条折叠评论')]));
   });
@@ -154,6 +157,22 @@ test('keeps the web list and reports incomplete results when the App service is 
   const result = await fetchCommentUsers({ detail, onWarning: (warning) => warnings.push(warning) });
   assert.deepEqual(result.map((row) => row.reply_id), [pinnedId, previewId]);
   assert.equal(warnings.length, 1);
+});
+
+test('keeps collected comments without offering resume on HTTP 200 with a gRPC rejection', async (t) => {
+  let appRequests = 0;
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const web = webResponse(new URL(url).pathname);
+    if (web) return web;
+    appRequests += 1;
+    return grpc(new Uint8Array(), { status: '9', error: 'request%20was%20banned' });
+  });
+  const warnings = [];
+  const result = await fetchCommentUsers({ detail, onWarning: (warning) => warnings.push(warning) });
+  assert.deepEqual(result.map((row) => row.reply_id), [pinnedId, previewId]);
+  assert.equal(appRequests, 1);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /拒绝了评论补抓请求/);
 });
 
 test('uses the Opus page comment area when the dynamic JSON endpoint is unavailable', async (t) => {

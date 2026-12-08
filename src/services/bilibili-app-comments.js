@@ -134,7 +134,7 @@ function appHeaders(buvid) {
 
 async function request(method, message, signal) {
   if (!deviceId) {
-    const { data } = await fetchJson(FINGERPRINT_URL, { signal });
+    const { data } = await fetchJson(FINGERPRINT_URL, { signal, credentials: 'omit' });
     if (!data?.b_3) {
       throw new Error('未能初始化 B 站 App 评论请求');
     }
@@ -148,18 +148,16 @@ async function request(method, message, signal) {
   try {
     const response = await fetch(`${REPLY_SERVICE}/${method}`, {
       method: 'POST',
-      credentials: 'include',
+      credentials: 'omit',
       headers: appHeaders(deviceId),
       body: frame,
       signal
     });
     const status = response.headers.get('grpc-status');
     if (!response.ok || status !== '0') {
-      const message = response.headers.get('grpc-message') ?? '';
-      const error = new Error(`B 站 App 评论请求失败（${status ?? response.status}）`);
-      error.status = status === '9' && /request(?:%20| )was(?:%20| )banned/i.test(message)
-        ? 412
-        : response.status;
+      const reason = response.ok ? `gRPC ${status ?? '状态缺失'}` : `HTTP ${response.status}`;
+      const error = new Error(`B 站 App 评论请求失败（${reason}）`);
+      error.status = response.status;
       error.grpcStatus = status;
       throw error;
     }

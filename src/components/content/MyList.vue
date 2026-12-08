@@ -24,9 +24,14 @@ const props = defineProps({
         default: 0,
     },
 
+    selectedUserIds: {
+        type: Set,
+        default: null,
+    },
 
 })
 
+const emit = defineEmits(['select-user'])
 
 
 const login_user = inject(INJECTION_KEY.LOGIN_USER)
@@ -74,6 +79,12 @@ async function on_click_is_my_fans(user) {
                 <div class="bg-body-tertiary p-2 rounded-1 border border-white"
                     :class="{ 'border-white': !props.result_status, 'border-pink': props.result_status }">
                     <div class="row align-items-center">
+                        <div v-if="props.selectedUserIds && user.id != null" class="col-auto pe-0">
+                            <input type="checkbox" class="form-check-input"
+                                :aria-label="'选择 ' + user.user_name"
+                                :checked="props.selectedUserIds.has(user.id)"
+                                @change="emit('select-user', user.id, $event.target.checked)" />
+                        </div>
                         <div class="col-auto ">
                             <div class="position-relative">
                                 <a :href="'https://space.bilibili.com/' + user.id" class="text-pink fw-bold"

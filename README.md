@@ -12,6 +12,8 @@
 - 解析视频 / 动态链接，显示作者及互动数据。  
 - 一键拉取评论列表，可选同步校验点赞、转发完成情况。  
 - 内置抽奖与过滤器：等级、会员、评论时间段、是否原创评论、粉丝状态等。  
+- 评论可按最大字数筛选（默认 90000，清空即不限），筛选后可导出 CSV。
+- 可跨页勾选筛选后的用户，也可一键全选筛选结果。选中用户和中奖名单均支持复制为「名字 UID」「@名字 UID」或「@名字」。
 - “检测是否粉丝”功能会直接调用官方关系接口，需要你已登陆 B 站账号。  
 
 ## 开发环境
@@ -36,6 +38,12 @@
 
    构建完成后，`dist/` 目录即为可加载的浏览器扩展。`public/manifest.json`、`background.js`、图标等会自动被拷贝到 dist 中。
 
+## CI 打包与发布
+
+向 `main` 推送或提交 PR 后，GitHub Actions 会运行测试、构建扩展并上传 ZIP。可从对应运行的 Artifacts 下载。
+
+发布时更新 `package.json`、`package-lock.json` 和 `public/manifest.json` 的版本号。推送匹配的 `v<版本号>` 标签后，Actions 会自动创建 GitHub Release，并附上 `Bilibili-Lottery-Local-Extension.zip`。解压后选择含有 `manifest.json` 的目录即可加载。
+
 ## 浏览器加载方式
 
 1. 打开 Chrome / Edge 扩展页面（`chrome://extensions` 或 `edge://extensions`）。  
@@ -53,3 +61,4 @@
 ## 参考
 
 - 原项目：[bilibili_dynamic_lottery-master](https://github.com/hexie2108/bilibili_dynamic_lottery)
+- 上游代码与资源的 MIT 许可证见 [LICENSE.upstream](public/LICENSE.upstream)。

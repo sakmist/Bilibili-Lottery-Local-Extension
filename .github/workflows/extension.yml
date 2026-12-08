@@ -1,0 +1,73 @@
+name: Build and release extension
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - name: Check extension version
+        run: |
+          node --input-type=commonjs <<'NODE'
+          const assert = require('node:assert/strict');
+          const { version } = require('./package.json');
+          const lock = require('./package-lock.json');
+          assert.equal(require('./public/manifest.json').version, version, 'manifest version mismatch');
+          assert.equal(lock.version, version, 'lockfile version mismatch');
+          assert.equal(lock.packages[''].version, version, 'lockfile root package version mismatch');
+          if (process.env.GITHUB_REF_TYPE === 'tag') {
+            assert.equal(process.env.GITHUB_REF_NAME, `v${version}`, 'release tag version mismatch');
+          }
+          NODE
+      - run: npm ci
+      - run: node --test
+      - run: npm run build
+      - name: Package extension
+        working-directory: dist
+        run: |
+          test -f manifest.json
+          test -f background.js
+          test -f index.html
+          zip -qr ../Bilibili-Lottery-Local-Extension.zip .
+          unzip -tq ../Bilibili-Lottery-Local-Extension.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: Bilibili-Lottery-Local-Extension.zip
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Bilibili-Lottery-Local-Extension.zip
+          skip-decompress: true
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" Bilibili-Lottery-Local-Extension.zip \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
